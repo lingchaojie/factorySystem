@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 
@@ -71,7 +72,7 @@ def read_json(url, max_bytes=300_000):
     return json.loads(data)
 
 
-def download_part(url, filename, start, end, size, deadline):
+def download_part(url, filename, start, end, size, deadline, origin=None):
     position = start
     with filename.open("r+b", buffering=0) as output:
         output.seek(start)
@@ -98,6 +99,8 @@ def download_part(url, filename, start, end, size, deadline):
             except (OSError, http.client.IncompleteRead) as error:
                 if attempt == 7:
                     raise OSError("release archive range download failed") from error
+                if origin and attempt >= 3:
+                    url = origin
 
 
 def archive_holes(filename, size):
@@ -132,10 +135,22 @@ def download_archive(url, filename, size):
         holes = [(0, size)]
     else:
         holes = archive_holes(filename, size)
+    if not holes:
+        return
+    asset = url
+    if urllib.parse.urlsplit(url).hostname == "github.com":
+        headers = {"User-Agent": "Factory-Release-Worker", "Range": "bytes=0-0"}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=12) as response:
+                redirect = urllib.parse.urlsplit(response.geturl())
+                if redirect.scheme == "https" and redirect.hostname == "release-assets.githubusercontent.com":
+                    asset = response.geturl()
+        except OSError:
+            pass  # Each part can still follow the original GitHub URL.
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as executor:
-        parts = [executor.submit(download_part, url, filename, start,
-                                 min(start + DOWNLOAD_PART_BYTES, stop) - 1, size, deadline)
+        parts = [executor.submit(download_part, asset, filename, start,
+                                 min(start + DOWNLOAD_PART_BYTES, stop) - 1, size, deadline, url)
                  for hole, stop in holes for start in range(hole, stop, DOWNLOAD_PART_BYTES)]
         try:
             for part in parts:
@@ -413,7 +428,7 @@ class ReleaseWorker:
             print("Database backup saved; applying bootstrap migrations", flush=True)
             self.write_image_override(image)
             try:
-                self.compose("run", "--rm", "--no-deps", "--no-build", "--entrypoint",
+                self.compose("run", "--rm", "--no-deps", "--pull", "never", "--entrypoint",
                              "./node_modules/.bin/prisma", "web", "migrate", "deploy",
                              image_override=True, timeout=150)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
