@@ -13,6 +13,8 @@ https://{$FACTORY_ADMIN_IP} {
     }
 
     @admin path /admin /admin/* /api/admin/* /_next/static/*
-    reverse_proxy @admin web:3000
-    respond 404
+    route {
+        reverse_proxy @admin web:3000
+        respond 404
+    }
 }
