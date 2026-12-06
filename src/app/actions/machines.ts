@@ -3,9 +3,7 @@
 import { MachineStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { parseNonNegativeQuantity } from "@/domain/factory";
-import { parseBusinessDateTimeLocal } from "@/lib/business-time";
-import { requireManager, requireUser } from "@/lib/auth";
+import { requireManager } from "@/lib/auth";
 import { requireWorkspaceId } from "@/lib/workspace";
 import {
   createMachine,
@@ -14,7 +12,6 @@ import {
   unlinkMachineFromOrder,
   updateMachine,
 } from "@/server/services/machines";
-import { createProductionRecord } from "@/server/services/records";
 
 const machineStatuses = new Set<MachineStatus>([
   "active",
@@ -34,15 +31,6 @@ function parseMachineStatus(value: FormDataEntryValue | null): MachineStatus {
     throw new Error("机器状态无效");
   }
   return status as MachineStatus;
-}
-
-function parseRecordedAt(value: FormDataEntryValue | null): Date {
-  if (!value) return new Date();
-  const recordedAt = parseBusinessDateTimeLocal(String(value));
-  if (Number.isNaN(recordedAt.getTime())) {
-    throw new Error("记录时间无效");
-  }
-  return recordedAt;
 }
 
 function revalidateMachineOrderAssignment(machineId: string, orderId: string) {
@@ -123,36 +111,4 @@ export async function unlinkMachineAction(formData: FormData) {
 
   revalidateMachineOrderAssignment(machineId, orderId);
   redirect(`/machines/${machineId}`);
-}
-
-export async function createMachineRecordAction(formData: FormData) {
-  const user = await requireUser();
-  const machineId = getString(formData, "machineId");
-  const orderId = getString(formData, "orderId");
-
-  if (!machineId) throw new Error("机器必填");
-  if (!orderId) throw new Error("订单必填");
-
-  await createProductionRecord(user.workspaceId, {
-    machineId,
-    orderId,
-    recordedAt: parseRecordedAt(formData.get("recordedAt")),
-    completedQuantity: parseNonNegativeQuantity(
-      getString(formData, "completedQuantity") || "0",
-      "加工数量",
-    ),
-    shippedQuantity: parseNonNegativeQuantity(
-      getString(formData, "shippedQuantity") || "0",
-      "出货数量",
-    ),
-    notes: getString(formData, "notes"),
-    actorUserId: user.id,
-  });
-
-  revalidatePath("/machines");
-  revalidatePath(`/machines/${machineId}`);
-  revalidatePath("/orders");
-  revalidatePath(`/orders/${orderId}`);
-  revalidatePath("/records");
-  redirect(`/machines/${machineId}?orderId=${encodeURIComponent(orderId)}`);
 }

@@ -235,7 +235,7 @@ describe("machine actions", () => {
 
   it("creates a record and revalidates dependent machine, order, and record pages", async () => {
     vi.stubEnv("TZ", "UTC");
-    const { createMachineRecordAction } = await import("@/app/actions/machines");
+    const { createMachineRecordAction } = await import("@/app/actions/records");
     const form = new FormData();
     form.set("machineId", "machine-1");
     form.set("orderId", "order-2");
@@ -269,7 +269,7 @@ describe("machine actions", () => {
   });
 
   it("rejects record creation without a selected order", async () => {
-    const { createMachineRecordAction } = await import("@/app/actions/machines");
+    const { createMachineRecordAction } = await import("@/app/actions/records");
     const form = new FormData();
     form.set("machineId", "machine-1");
     form.set("completedQuantity", "1");

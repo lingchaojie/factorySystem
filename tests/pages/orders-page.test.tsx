@@ -602,6 +602,35 @@ describe("orders page", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("lets employees choose an assigned machine when recording from an order", async () => {
+    authMock.requireUser.mockResolvedValue({
+      id: "user-2",
+      workspaceId: "workspace-1",
+      role: "employee",
+    });
+    const firstMachine = machineFixture("machine-1", "1号机");
+    const secondMachine = machineFixture("machine-2", "2号机");
+    machinesMock.listMachines.mockResolvedValue([
+      firstMachine,
+      secondMachine,
+      machineFixture("machine-3", "3号机"),
+    ]);
+    ordersMock.getOrderWithSummary.mockResolvedValue(
+      orderDetailFixture({ assignedMachines: [firstMachine, secondMachine] }),
+    );
+
+    render(await OrderDetailPage({ params: Promise.resolve({ id: "order-1" }) }));
+
+    fireEvent.click(screen.getByRole("button", { name: "录入记录" }));
+    const dialog = screen.getByRole("dialog", { name: "录入生产记录" });
+    const machineSelect = within(dialog).getByLabelText("录入机器");
+    expect(machineSelect).toBeRequired();
+    expect(machineSelect).toHaveValue("");
+    expect(
+      within(machineSelect).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["请选择机器", "1号机", "2号机"]);
+  });
+
   it("shows the machines that have worked on an order detail", async () => {
     ordersMock.getOrderWithSummary.mockResolvedValue({
       id: "order-1",

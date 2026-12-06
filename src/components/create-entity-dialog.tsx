@@ -1,13 +1,14 @@
 "use client";
 
 import { Pencil, Plus, X } from "lucide-react";
-import React, { type ReactNode, useRef } from "react";
+import React, { type ReactNode, type RefObject, useId, useRef } from "react";
 
 type CreateEntityDialogProps = {
   buttonLabel: string;
   title: string;
   buttonIcon?: "plus" | "pencil";
   buttonVariant?: "primary" | "secondary";
+  dialogRef?: RefObject<HTMLDialogElement | null>;
   children: ReactNode;
 };
 
@@ -16,9 +17,12 @@ export function CreateEntityDialog({
   title,
   buttonIcon = "plus",
   buttonVariant = "primary",
+  dialogRef: providedDialogRef,
   children,
 }: CreateEntityDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const internalDialogRef = useRef<HTMLDialogElement>(null);
+  const dialogRef = providedDialogRef ?? internalDialogRef;
+  const titleId = useId();
   const Icon = buttonIcon === "pencil" ? Pencil : Plus;
   const buttonClassName =
     buttonVariant === "primary"
@@ -42,10 +46,13 @@ export function CreateEntityDialog({
       </button>
       <dialog
         ref={dialogRef}
+        aria-labelledby={titleId}
         className="fixed left-1/2 top-1/2 max-h-[90vh] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-slate-200 bg-white p-0 text-slate-950 shadow-xl backdrop:bg-slate-950/30"
       >
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
-          <h2 className="text-base font-semibold text-slate-950">{title}</h2>
+          <h2 id={titleId} className="text-base font-semibold text-slate-950">
+            {title}
+          </h2>
           <button
             type="button"
             aria-label="关闭"

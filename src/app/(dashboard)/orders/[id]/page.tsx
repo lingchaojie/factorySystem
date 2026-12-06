@@ -36,6 +36,7 @@ import { getOrderWithSummary } from "@/server/services/orders";
 import { DeleteOrderButton } from "./delete-order-button";
 import { OrderDrawingGallery } from "./order-drawing-gallery";
 import { OrderDrawingUpload } from "./order-drawing-upload";
+import { OrderRecordDialog } from "./order-record-dialog";
 
 function formatOrderTitle(order: { customerName: string; partName: string }) {
   return `${order.customerName} / ${order.partName}`;
@@ -234,6 +235,18 @@ export default async function OrderDetailPage({
   const assignedMachineIds = new Set(
     order.machineAssignments.map((assignment) => assignment.machine.id),
   );
+  const assignedMachineOptions = order.machineAssignments.map(({ machine }) => ({
+    value: machine.id,
+    label: machine.code,
+  }));
+  const recordUnavailableReason =
+    order.status === "completed"
+      ? "订单已完成，不能录入记录。"
+      : assignedMachineOptions.length === 0
+        ? canManageOrders
+          ? "请先在本页「关联机器」中关联一台机器。"
+          : "订单还没有关联机器，请联系经理先关联一台机器。"
+        : undefined;
   const availableMachines = machines.filter(
     (machine) => !assignedMachineIds.has(machine.id),
   );
@@ -297,12 +310,19 @@ export default async function OrderDetailPage({
             {order.notes || "无备注"}
           </p>
         </div>
-        {canManageOrders ? (
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <OrderRecordDialog
+            orderId={order.id}
+            machineOptions={assignedMachineOptions}
+            defaultRecordedAt={formatDateTimeLocalValue()}
+            unavailableReason={recordUnavailableReason}
+          />
+          {canManageOrders ? (
             <CreateEntityDialog
               buttonLabel="编辑订单"
               title="编辑订单"
               buttonIcon="pencil"
+              buttonVariant="secondary"
             >
               <div className="grid gap-4">
                 <form action={updateOrderDetailsAction} className="grid gap-4">
@@ -362,8 +382,8 @@ export default async function OrderDetailPage({
                 </form>
               </div>
             </CreateEntityDialog>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </header>
 
       <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -373,8 +393,8 @@ export default async function OrderDetailPage({
         <Metric label="剩余数量" value={order.remainingQuantity} />
       </dl>
 
-      <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="grid gap-6">
+      <section className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="grid grid-cols-1 gap-6">
           <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-base font-semibold text-slate-950">订单信息</h2>
             <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">

@@ -2,12 +2,12 @@ import type { MachineStatus } from "@prisma/client";
 import Link from "next/link";
 import React from "react";
 import {
-  createMachineRecordAction,
   deleteMachineAction,
   linkMachineAction,
   unlinkMachineAction,
   updateMachineAction,
 } from "@/app/actions/machines";
+import { createMachineRecordAction } from "@/app/actions/records";
 import { CreateEntityDialog } from "@/components/create-entity-dialog";
 import {
   NumberInput,

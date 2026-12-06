@@ -2,11 +2,13 @@
 
 import { ProductionRecordType } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { parsePositiveQuantity } from "@/domain/factory";
+import { redirect } from "next/navigation";
+import { parseNonNegativeQuantity, parsePositiveQuantity } from "@/domain/factory";
 import { parseBusinessDateTimeLocal } from "@/lib/business-time";
 import { requireUser } from "@/lib/auth";
 import { requireWorkspaceId } from "@/lib/workspace";
 import {
+  createProductionRecord,
   deleteProductionRecord,
   updateProductionRecord,
 } from "@/server/services/records";
@@ -55,6 +57,64 @@ function revalidateRecordDependencies(result?: {
   if (result?.machineId) {
     revalidatePath(`/machines/${result.machineId}`);
   }
+}
+
+async function saveProductionRecord(
+  user: Awaited<ReturnType<typeof requireUser>>,
+  formData: FormData,
+) {
+  const machineId = getString(formData, "machineId");
+  const orderId = getString(formData, "orderId");
+
+  if (!machineId) throw new Error("机器必填");
+  if (!orderId) throw new Error("订单必填");
+
+  const recordedAtValue = getString(formData, "recordedAt");
+  const recordedAt = recordedAtValue
+    ? parseRecordedAt(recordedAtValue)
+    : new Date();
+
+  await createProductionRecord(user.workspaceId, {
+    machineId,
+    orderId,
+    recordedAt,
+    completedQuantity: parseNonNegativeQuantity(
+      getString(formData, "completedQuantity") || "0",
+      "加工数量",
+    ),
+    shippedQuantity: parseNonNegativeQuantity(
+      getString(formData, "shippedQuantity") || "0",
+      "出货数量",
+    ),
+    notes: getString(formData, "notes"),
+    actorUserId: user.id,
+  });
+
+  return { machineId, orderId };
+}
+
+export async function createMachineRecordAction(formData: FormData) {
+  const user = await requireUser();
+  const { machineId, orderId } = await saveProductionRecord(user, formData);
+
+  revalidateRecordDependencies({ machineId, orderId });
+  redirect(`/machines/${machineId}?orderId=${encodeURIComponent(orderId)}`);
+}
+
+export async function createOrderRecordAction(formData: FormData) {
+  const user = await requireUser();
+  let target: Awaited<ReturnType<typeof saveProductionRecord>>;
+  try {
+    target = await saveProductionRecord(user, formData);
+  } catch (error) {
+    if (error instanceof Error && error.constructor === Error) {
+      return { error: error.message };
+    }
+    throw error;
+  }
+
+  revalidateRecordDependencies(target);
+  return { error: null };
 }
 
 export async function updateRecordAction(formData: FormData) {

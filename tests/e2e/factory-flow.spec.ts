@@ -374,3 +374,66 @@ test("manages machines from an order detail", async ({ page }, testInfo) => {
     orderAssignmentSection.getByRole("link", { name: orderName }),
   ).toBeVisible();
 });
+
+test("records production from an order detail", async ({ page }, testInfo) => {
+  const suffix = `pr${Date.now().toString(36).slice(-5)}${testInfo.workerIndex}`;
+  const machineCode = `OR${suffix}`;
+  const notes = `订单详情录入 ${suffix}`;
+
+  await login(page);
+  const orderName = await createOrder(page, {
+    customerName: `录入客户${suffix}`,
+    partName: `录入工件${suffix}`,
+    unitPrice: "12.34",
+  });
+  await createMachine(page, { code: machineCode });
+  const row = await orderRow(page, orderName);
+  await row.getByRole("link", { name: "详情" }).click();
+
+  const recordButton = page.getByRole("button", { name: "录入记录" });
+  const dialog = page.getByRole("dialog", { name: "录入生产记录" });
+  await recordButton.click();
+  await expect(
+    dialog.getByText("请先在本页「关联机器」中关联一台机器。"),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭" }).click();
+
+  const assignments = page.getByRole("region", { name: "关联机器" });
+  await assignments.getByLabel("可关联机器").selectOption({ label: machineCode });
+  await assignments.getByRole("button", { name: "保存关联" }).click();
+  await expect(assignments.getByRole("link", { name: machineCode })).toBeVisible();
+
+  await recordButton.click();
+  await expect(dialog.locator("select option:checked")).toHaveText(machineCode);
+  await dialog.getByLabel("记录备注").fill(notes);
+  await dialog.getByRole("button", { name: "保存记录" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "加工数量和出货数量不能同时为 0",
+  );
+  await expect(dialog.getByLabel("记录备注")).toHaveValue(notes);
+
+  await dialog.getByLabel("加工数量").fill("12");
+  await dialog.getByLabel("出货数量").fill("4");
+  await dialog.getByRole("button", { name: "保存记录" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("记录已保存")).toBeVisible();
+  await expect(page).toHaveURL(/\/orders\//);
+  const records = page.getByRole("row").filter({ hasText: notes });
+  await expect(records).toHaveCount(2);
+  await expect(
+    records.filter({ hasText: "加工" }).getByRole("cell", { name: "12", exact: true }),
+  ).toBeVisible();
+  await expect(
+    records.filter({ hasText: "出货" }).getByRole("cell", { name: "4", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("dl").first().locator("dd")).toHaveText([
+    "100", "12", "4", "96",
+  ]);
+  const horizontalOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(horizontalOverflow).toBeLessThanOrEqual(1);
+
+  await assignments.getByRole("link", { name: machineCode }).click();
+  await expect(page.getByRole("row").filter({ hasText: notes })).toHaveCount(2);
+});
