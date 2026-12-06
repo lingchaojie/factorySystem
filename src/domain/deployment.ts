@@ -37,5 +37,6 @@ export type DeploymentOverview = {
     status: DeploymentStatus;
     message: string | null;
     createdAt: string;
+    finishedAt: string | null;
   }>;
 };

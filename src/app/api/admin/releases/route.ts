@@ -12,6 +12,7 @@ const deploymentSelect = {
   status: true,
   message: true,
   createdAt: true,
+  finishedAt: true,
 } satisfies Prisma.ProductionDeploymentSelect;
 
 function errorResponse(error: string, status: number) {

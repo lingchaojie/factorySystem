@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { SubmitButton } from "@/components/forms";
 import {
   deploymentIsActive,
@@ -17,22 +17,27 @@ export function ReleaseConsole() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [submittedJob, setSubmittedJob] = useState<DeploymentOverview["deployments"][number] | null>(null);
+  const latestRefresh = useRef(0);
   const recentJobs = overview?.deployments ?? [];
   const jobs =
     submittedJob && !recentJobs.some(({ id }) => id === submittedJob.id)
       ? [submittedJob, ...recentJobs]
       : recentJobs;
   const active = jobs.find(({ status }) => deploymentIsActive(status));
+  const hasActiveJob = Boolean(active);
   const current = overview?.currentRevision;
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const refreshId = ++latestRefresh.current;
     try {
       const response = await fetch(endpoint, { cache: "no-store", signal });
       if (!response.ok) throw new Error("无法读取更新状态");
-      setOverview(await response.json());
+      const data = await response.json();
+      if (signal?.aborted || refreshId !== latestRefresh.current) return;
+      setOverview(data);
       setDisconnected(false);
     } catch {
-      if (!signal?.aborted) setDisconnected(true);
+      if (!signal?.aborted && refreshId === latestRefresh.current) setDisconnected(true);
     }
   }, []);
 
@@ -42,7 +47,7 @@ export function ReleaseConsole() {
     async function poll() {
       await refresh(controller.signal);
       if (!controller.signal.aborted) {
-        timer = setTimeout(poll, active || disconnected ? 2500 : 10000);
+        timer = setTimeout(poll, hasActiveJob || disconnected ? 2500 : 10000);
       }
     }
     void poll();
@@ -50,7 +55,7 @@ export function ReleaseConsole() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [refresh, active?.id, disconnected]);
+  }, [refresh, hasActiveJob, disconnected]);
 
   async function publish(revision: string) {
     setSubmitting(true);
@@ -79,7 +84,7 @@ export function ReleaseConsole() {
     <>
       <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <p className="text-sm font-medium text-slate-600">当前线上版本</p>
-        <p className="mt-1 font-mono text-xl font-semibold">
+        <p className="mt-1 font-mono text-xl font-semibold" title={current ?? undefined}>
           {current?.slice(0, 8) ?? "—"}
         </p>
         <p role="status" className="mt-3 text-sm text-slate-700">
@@ -141,6 +146,11 @@ export function ReleaseConsole() {
               <p className="mt-1 text-slate-600">
                 {job.requestedByName} · {formatBusinessDateTime(new Date(job.createdAt))}
               </p>
+              {job.finishedAt ? (
+                <p className="mt-1 text-slate-600">
+                  完成于 {formatBusinessDateTime(new Date(job.finishedAt))}
+                </p>
+              ) : null}
               {job.message ? <p className="mt-1 text-slate-700">{job.message}</p> : null}
             </li>
           ))}
