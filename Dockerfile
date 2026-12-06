@@ -34,8 +34,13 @@ RUN if [ -n "$ALPINE_MIRROR" ]; then \
 
 WORKDIR /app
 
+ARG FACTORY_RELEASE_SHA=""
+ARG FACTORY_RELEASE_SCHEMA_SHA=""
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV FACTORY_RELEASE_SHA=${FACTORY_RELEASE_SHA}
+ENV FACTORY_RELEASE_SCHEMA_SHA=${FACTORY_RELEASE_SCHEMA_SHA}
+LABEL org.opencontainers.image.revision=${FACTORY_RELEASE_SHA}
 
 COPY package.json package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules

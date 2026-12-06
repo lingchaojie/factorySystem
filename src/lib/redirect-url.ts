@@ -1,3 +1,10 @@
+import { adminOrigin } from "@/lib/release-access";
+
+export function adminRedirectUrl(request: Request, pathname: string) {
+  const origin = adminOrigin();
+  return origin ? new URL(pathname, origin) : appRedirectUrl(request, pathname);
+}
+
 export function appRedirectUrl(request: Request, pathname: string) {
   if (process.env.APP_ORIGIN) {
     return new URL(pathname, process.env.APP_ORIGIN);

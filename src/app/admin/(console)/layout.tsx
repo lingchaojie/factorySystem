@@ -1,5 +1,6 @@
 import { AdminShell } from "@/components/admin-shell";
 import { requirePlatformAdmin } from "@/lib/admin-auth";
+import { adminOrigin, canManageReleases } from "@/lib/release-access";
 
 export default async function AdminConsoleLayout({
   children,
@@ -9,6 +10,11 @@ export default async function AdminConsoleLayout({
   const admin = await requirePlatformAdmin();
 
   return (
-    <AdminShell adminDisplayName={admin.displayName}>{children}</AdminShell>
+    <AdminShell
+      adminDisplayName={admin.displayName}
+      showReleases={Boolean(adminOrigin()) && canManageReleases(admin.username)}
+    >
+      {children}
+    </AdminShell>
   );
 }

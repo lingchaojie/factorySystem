@@ -1,8 +1,16 @@
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { adminOrigin, isReleaseHost } from "@/lib/release-access";
+
 export default async function AdminLoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
+  const origin = adminOrigin();
+  if (origin && !isReleaseHost(await headers())) {
+    redirect(new URL("/admin/login", origin).toString());
+  }
   const { error } = await searchParams;
 
   return (

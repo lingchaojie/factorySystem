@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import React from "react";
-import { Building2, Home, LogOut, Shield, Users } from "lucide-react";
+import { Building2, Home, LogOut, Rocket, Shield, Users } from "lucide-react";
 
 const navItems = [
   { href: "/admin", label: "工作台", icon: Home },
@@ -19,11 +19,16 @@ function isActivePath(pathname: string, href: string) {
 export function AdminShell({
   adminDisplayName,
   children,
+  showReleases = false,
 }: {
   adminDisplayName: string;
   children: React.ReactNode;
+  showReleases?: boolean;
 }) {
   const pathname = usePathname();
+  const visibleNavItems = showReleases
+    ? [...navItems, { href: "/admin/releases", label: "系统更新", icon: Rocket }]
+    : navItems;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-950">
@@ -35,7 +40,7 @@ export function AdminShell({
           </p>
         </div>
         <nav className="flex-1 space-y-1 px-3 py-4" aria-label="后台导航">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = isActivePath(pathname, item.href);
             return (
@@ -94,10 +99,13 @@ export function AdminShell({
       </main>
 
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white md:hidden"
+        style={{
+          gridTemplateColumns: `repeat(${visibleNavItems.length}, minmax(0, 1fr))`,
+        }}
         aria-label="移动后台导航"
       >
-        {navItems.map((item) => {
+        {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const active = isActivePath(pathname, item.href);
           return (

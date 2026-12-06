@@ -1,0 +1,16 @@
+[Unit]
+Description=Factory System production release worker
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/factory-release/worker.env
+ExecStart=/usr/bin/python3 /usr/local/lib/factory-release/worker.py serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

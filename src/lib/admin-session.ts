@@ -2,10 +2,12 @@ import crypto from "node:crypto";
 import type { PlatformAdmin, Prisma } from "@prisma/client";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
+import { adminOrigin } from "@/lib/release-access";
 import { getSessionCookieSecure, getSessionTtlDays } from "@/lib/session";
 
 export const adminSessionCookieName =
-  process.env.ADMIN_SESSION_COOKIE_NAME ?? "factory_admin_session";
+  (process.env.ADMIN_SESSION_COOKIE_NAME ?? "factory_admin_session") +
+  (adminOrigin()?.protocol === "https:" ? "_secure" : "");
 
 export type AuthenticatedPlatformAdmin = Pick<
   PlatformAdmin,
@@ -76,7 +78,7 @@ export function platformAdminCookieOptions() {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: getSessionCookieSecure(),
+    secure: adminOrigin()?.protocol === "https:" || getSessionCookieSecure(),
     path: "/",
     maxAge: 60 * 60 * 24 * getSessionTtlDays(),
   };

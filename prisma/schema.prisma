@@ -102,6 +102,43 @@ model PlatformAdminSession {
   @@index([expiresAt])
 }
 
+enum DeploymentStatus {
+  queued
+  preparing
+  switching
+  verifying
+  rolling_back
+  succeeded
+  rolled_back
+  failed
+}
+
+model ProductionRelease {
+  revision       String   @id
+  archiveSha256  String
+  archiveSize    Int
+  schemaSha256   String
+  publishedAt    DateTime
+  deployments    ProductionDeployment[]
+}
+
+model ProductionDeployment {
+  id                  String           @id @default(cuid())
+  releaseRevision     String
+  requestedById       String
+  requestedByName     String
+  status              DeploymentStatus @default(queued)
+  message             String?
+  previousImage       String?
+  previousRevision    String?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  finishedAt          DateTime?
+  release             ProductionRelease @relation(fields: [releaseRevision], references: [revision], onDelete: Restrict)
+
+  @@index([createdAt])
+}
+
 model Session {
   id        String   @id @default(cuid())
   userId    String

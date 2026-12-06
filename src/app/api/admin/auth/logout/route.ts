@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { appRedirectUrl } from "@/lib/redirect-url";
+import { adminRedirectUrl } from "@/lib/redirect-url";
 import {
   adminSessionCookieName,
   destroyCurrentPlatformAdminSession,
@@ -8,7 +8,7 @@ import {
 export async function POST(request: Request) {
   await destroyCurrentPlatformAdminSession();
   const response = NextResponse.redirect(
-    appRedirectUrl(request, "/admin/login"),
+    adminRedirectUrl(request, "/admin/login"),
     303,
   );
   response.cookies.delete(adminSessionCookieName);

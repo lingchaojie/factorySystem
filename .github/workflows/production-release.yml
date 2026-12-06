@@ -1,0 +1,68 @@
+name: Production release
+
+on:
+  push:
+    branches: [codex/production]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: factory_test
+          POSTGRES_USER: factory
+          POSTGRES_PASSWORD: factory_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U factory -d factory_test"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://factory:factory_test@127.0.0.1:5432/factory_test?schema=public
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:deploy
+      - run: npx tsc --noEmit
+      - run: npm run test:run
+      - run: python3 -m unittest discover -s deploy/releases -p 'test_*.py'
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build versioned Web image
+        run: |
+          schema_sha=$(python3 deploy/releases/worker.py schema .)
+          docker build \
+            --build-arg FACTORY_RELEASE_SHA="$GITHUB_SHA" \
+            --build-arg FACTORY_RELEASE_SCHEMA_SHA="$schema_sha" \
+            --tag "factory-system-release:$GITHUB_SHA" .
+      - name: Publish verified release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "production-$GITHUB_SHA" >/dev/null 2>&1; then
+            exit 0
+          fi
+          docker save "factory-system-release:$GITHUB_SHA" | gzip -1 > factory-web.tar.gz
+          python3 deploy/releases/worker.py manifest factory-web.tar.gz "$GITHUB_SHA" . > factory-release.json
+          gh release create "production-$GITHUB_SHA" \
+            factory-release.json factory-web.tar.gz \
+            --target "$GITHUB_SHA" --title "Web ${GITHUB_SHA:0:8}" --notes "Web release for $GITHUB_SHA"

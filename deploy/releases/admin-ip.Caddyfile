@@ -1,0 +1,18 @@
+{
+    auto_https disable_redirects
+    default_sni {$FACTORY_ADMIN_IP}
+}
+
+https://{$FACTORY_ADMIN_IP} {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            profile shortlived
+            disable_http_challenge
+        }
+    }
+
+    @admin path /admin /admin/* /api/admin/* /_next/static/*
+    reverse_proxy @admin web:3000
+    respond 404
+}
