@@ -3,6 +3,7 @@
 
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import fcntl
 import hashlib
 import http.client
@@ -13,7 +14,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 
@@ -29,7 +29,7 @@ FINAL_STATES = {"succeeded", "rolled_back", "failed"}
 MAX_ARCHIVE_BYTES = 1_500_000_000
 DOWNLOAD_PART_BYTES = 4 * 1024 * 1024
 DOWNLOAD_WORKERS = 24
-DOWNLOAD_SECONDS = 1800
+DOWNLOAD_SECONDS = 2400
 
 
 def schema_digest(root):
@@ -75,7 +75,7 @@ def download_part(url, filename, start, end, size, deadline):
     position = start
     with filename.open("r+b", buffering=0) as output:
         output.seek(start)
-        for attempt in range(4):
+        for attempt in range(8):
             if time.monotonic() >= deadline:
                 raise TimeoutError("release archive download timed out")
             headers = {"User-Agent": "Factory-Release-Worker", "Range": f"bytes={position}-{end}"}
@@ -88,25 +88,55 @@ def download_part(url, filename, start, end, size, deadline):
                     while position <= end:
                         if time.monotonic() >= deadline:
                             raise TimeoutError("release archive download timed out")
-                        chunk = response.read(min(256 * 1024, end - position + 1))
-                        if not chunk:
+                        length = min(256 * 1024, end - position + 1)
+                        chunk = response.read(length)
+                        if len(chunk) != length:
                             raise OSError("incomplete release archive range")
                         output.write(chunk)
                         position += len(chunk)
                 return
             except (OSError, http.client.IncompleteRead) as error:
-                if attempt == 3:
+                if attempt == 7:
                     raise OSError("release archive range download failed") from error
 
 
+def archive_holes(filename, size):
+    if not hasattr(os, "SEEK_HOLE"):
+        return [(0, size)]
+    holes = []
+    with filename.open("rb") as handle:
+        try:
+            start = os.lseek(handle.fileno(), 0, os.SEEK_HOLE)
+            while start < size:
+                try:
+                    stop = os.lseek(handle.fileno(), start, os.SEEK_DATA)
+                except OSError as error:
+                    if error.errno != errno.ENXIO:
+                        raise
+                    stop = size
+                holes.append((start, stop))
+                if stop == size:
+                    break
+                start = os.lseek(handle.fileno(), stop, os.SEEK_HOLE)
+        except OSError as error:
+            if error.errno in {errno.EINVAL, errno.ENOTSUP}:
+                return [(0, size)]
+            raise
+    return holes
+
+
 def download_archive(url, filename, size):
-    with filename.open("wb") as output:
-        output.truncate(size)
+    if not filename.is_file() or filename.stat().st_size != size:
+        with filename.open("wb") as output:
+            output.truncate(size)
+        holes = [(0, size)]
+    else:
+        holes = archive_holes(filename, size)
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as executor:
         parts = [executor.submit(download_part, url, filename, start,
-                                 min(start + DOWNLOAD_PART_BYTES, size) - 1, size, deadline)
-                 for start in range(0, size, DOWNLOAD_PART_BYTES)]
+                                 min(start + DOWNLOAD_PART_BYTES, stop) - 1, size, deadline)
+                 for hole, stop in holes for start in range(hole, stop, DOWNLOAD_PART_BYTES)]
         try:
             for part in parts:
                 part.result()
@@ -161,7 +191,12 @@ class ReleaseWorker:
         assets = {asset.get("name"): asset for asset in release.get("assets", [])}
         if ARCHIVE_NAME not in assets or MANIFEST_NAME not in assets:
             return None
-        manifest = read_json(self.asset(revision, MANIFEST_NAME), max_bytes=4096)
+        try:
+            manifest = json.loads(release.get("body") or "")
+        except (TypeError, ValueError):
+            manifest = read_json(self.asset(revision, MANIFEST_NAME), max_bytes=4096)
+        if not isinstance(manifest, dict):
+            return None
         size = manifest.get("archiveSize")
         checksum = manifest.get("archiveSha256", "")
         schema = manifest.get("schemaSha256", "")
@@ -181,7 +216,11 @@ class ReleaseWorker:
     def refresh_catalog(self):
         url = f"https://api.github.com/repos/{self.repository}/releases?per_page=12"
         for release in read_json(url):
-            job = self.release_job(release)
+            try:
+                job = self.release_job(release)
+            except (OSError, ValueError) as error:
+                print(f"Release manifest unavailable: {type(error).__name__}", flush=True)
+                continue
             if job:
                 self.sql(
                     """
@@ -275,26 +314,26 @@ class ReleaseWorker:
         size = job["archiveSize"]
         if not 0 < size <= MAX_ARCHIVE_BYTES:
             raise ValueError("invalid archive size")
-        staged = self.state / f"{revision}.tar.gz" if REVISION.fullmatch(revision) else None
-        staged = staged if staged and staged.is_file() else None
-        required_space = size * (3 if staged else 4) + 128 * 1024 * 1024
+        download = self.asset(revision, ARCHIVE_NAME)
+        staged = self.state / f"{revision}.tar.gz"
+        partial = self.state / f"{revision}.partial"
+        archive = staged if staged.is_file() else partial
+        allocated = archive.stat().st_blocks * 512 if archive.is_file() else 0
+        required_space = size * 4 - min(size, allocated) + 128 * 1024 * 1024
         if shutil.disk_usage(self.state).free < required_space:
             raise ValueError("insufficient free space")
-        download = self.asset(revision, ARCHIVE_NAME)
-        with tempfile.TemporaryDirectory(dir=self.state, prefix="download-") as directory:
-            archive = staged or Path(directory) / ARCHIVE_NAME
-            if not staged:
-                download_archive(download, archive, size)
-            if archive.stat().st_size != size or sha256_file(archive) != job["archiveSha256"]:
-                raise ValueError("archive checksum mismatch")
-            run("docker", "load", "--input", str(archive), timeout=240)
+        if archive == partial:
+            download_archive(download, archive, size)
+        if archive.stat().st_size != size or sha256_file(archive) != job["archiveSha256"]:
+            archive.unlink()
+            raise ValueError("archive checksum mismatch")
+        run("docker", "load", "--input", str(archive), timeout=240)
         image = f"{IMAGE_REPOSITORY}:{revision}"
         label = run("docker", "image", "inspect", "--format",
                     '{{index .Config.Labels "org.opencontainers.image.revision"}}', image)
         if label != revision:
             raise ValueError("image revision mismatch")
-        if staged:
-            staged.unlink()
+        archive.unlink()
         return image
 
     def rollback(self, job):

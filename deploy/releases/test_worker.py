@@ -1,4 +1,5 @@
 from io import BytesIO
+import json
 import tempfile
 from pathlib import Path
 import unittest
@@ -36,6 +37,20 @@ class ArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, "invalid release archive range"):
                 download_archive("https://example.com/archive", Path(directory) / "archive.tar.gz", 4)
+
+    @patch("worker.archive_holes", return_value=[(4, 8)])
+    @patch("worker.urllib.request.urlopen")
+    def test_download_resumes_without_truncating_existing_bytes(self, urlopen, _holes):
+        response = BytesIO(b"efgh")
+        response.status = 206
+        response.headers = {"Content-Range": "bytes 4-7/8"}
+        urlopen.return_value = response
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "archive.tar.gz"
+            archive.write_bytes(b"abcd" + bytes(4))
+            download_archive("https://example.com/archive", archive, 8)
+            self.assertEqual(archive.read_bytes(), b"abcdefgh")
+        self.assertEqual(urlopen.call_args.args[0].get_header("Range"), "bytes=4-7")
 
 
 class DeploymentTests(unittest.TestCase):
@@ -116,6 +131,11 @@ class DeploymentTests(unittest.TestCase):
             "assets": [archive, {"name": "factory-release.json"}],
         }
         self.assertEqual(self.worker.release_job(release)["releaseRevision"], revision)
+        manifest = read_json.return_value
+        read_json.reset_mock()
+        release["body"] = json.dumps(manifest)
+        self.assertEqual(self.worker.release_job(release)["releaseRevision"], revision)
+        read_json.assert_not_called()
         archive["digest"] = f"sha256:{'d' * 64}"
         self.assertIsNone(self.worker.release_job(release))
 

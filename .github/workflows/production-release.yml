@@ -65,4 +65,4 @@ jobs:
           python3 deploy/releases/worker.py manifest factory-web.tar.gz "$GITHUB_SHA" . > factory-release.json
           gh release create "production-$GITHUB_SHA" \
             factory-release.json factory-web.tar.gz \
-            --target "$GITHUB_SHA" --title "Web ${GITHUB_SHA:0:8}" --notes "Web release for $GITHUB_SHA"
+            --target "$GITHUB_SHA" --title "Web ${GITHUB_SHA:0:8}" --notes-file factory-release.json
