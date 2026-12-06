@@ -1,9 +1,41 @@
+from io import BytesIO
 import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from worker import ReleaseWorker
+from worker import ReleaseWorker, download_archive
+
+
+class ArchiveTests(unittest.TestCase):
+    @patch("worker.DOWNLOAD_PART_BYTES", 4)
+    @patch("worker.urllib.request.urlopen")
+    def test_download_assembles_exact_ranges_including_the_final_short_part(self, urlopen):
+        data = b"0123456789"
+
+        def get_part(request, timeout):
+            first, last = map(int, request.get_header("Range").split("=")[1].split("-"))
+            response = BytesIO(data[first:last + 1])
+            response.status = 206
+            response.headers = {"Content-Range": f"bytes {first}-{last}/{len(data)}"}
+            return response
+
+        urlopen.side_effect = get_part
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "archive.tar.gz"
+            download_archive("https://example.com/archive", archive, len(data))
+            self.assertEqual(archive.read_bytes(), data)
+        self.assertEqual(urlopen.call_count, 3)
+
+    @patch("worker.urllib.request.urlopen")
+    def test_download_rejects_an_unexpected_range_response(self, urlopen):
+        response = BytesIO(b"1234")
+        response.status = 206
+        response.headers = {"Content-Range": "bytes 1-4/5"}
+        urlopen.return_value = response
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "invalid release archive range"):
+                download_archive("https://example.com/archive", Path(directory) / "archive.tar.gz", 4)
 
 
 class DeploymentTests(unittest.TestCase):

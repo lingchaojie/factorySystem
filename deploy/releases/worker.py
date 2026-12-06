@@ -2,8 +2,10 @@
 """Build release manifests in CI and run the production deployment queue on the host."""
 
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,9 @@ IMAGE_REPOSITORY = "factory-system-release"
 ACTIVE_SQL = "'queued','preparing','switching','verifying','rolling_back'"
 FINAL_STATES = {"succeeded", "rolled_back", "failed"}
 MAX_ARCHIVE_BYTES = 1_500_000_000
+DOWNLOAD_PART_BYTES = 4 * 1024 * 1024
+DOWNLOAD_WORKERS = 24
+DOWNLOAD_SECONDS = 1800
 
 
 def schema_digest(root):
@@ -64,6 +69,51 @@ def read_json(url, max_bytes=300_000):
     if len(data) > max_bytes:
         raise ValueError("release response is too large")
     return json.loads(data)
+
+
+def download_part(url, filename, start, end, size, deadline):
+    position = start
+    with filename.open("r+b", buffering=0) as output:
+        output.seek(start)
+        for attempt in range(4):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("release archive download timed out")
+            headers = {"User-Agent": "Factory-Release-Worker", "Range": f"bytes={position}-{end}"}
+            try:
+                request = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    content_range = f"bytes {position}-{end}/{size}"
+                    if response.status != 206 or response.headers.get("Content-Range") != content_range:
+                        raise ValueError("invalid release archive range")
+                    while position <= end:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("release archive download timed out")
+                        chunk = response.read(min(256 * 1024, end - position + 1))
+                        if not chunk:
+                            raise OSError("incomplete release archive range")
+                        output.write(chunk)
+                        position += len(chunk)
+                return
+            except (OSError, http.client.IncompleteRead) as error:
+                if attempt == 3:
+                    raise OSError("release archive range download failed") from error
+
+
+def download_archive(url, filename, size):
+    with filename.open("wb") as output:
+        output.truncate(size)
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as executor:
+        parts = [executor.submit(download_part, url, filename, start,
+                                 min(start + DOWNLOAD_PART_BYTES, size) - 1, size, deadline)
+                 for start in range(0, size, DOWNLOAD_PART_BYTES)]
+        try:
+            for part in parts:
+                part.result()
+        except (OSError, ValueError):
+            for part in parts:
+                part.cancel()
+            raise
 
 
 class ReleaseWorker:
@@ -225,24 +275,17 @@ class ReleaseWorker:
         size = job["archiveSize"]
         if not 0 < size <= MAX_ARCHIVE_BYTES:
             raise ValueError("invalid archive size")
-        if shutil.disk_usage(self.state).free < size * 4 + 128 * 1024 * 1024:
+        staged = self.state / f"{revision}.tar.gz" if REVISION.fullmatch(revision) else None
+        staged = staged if staged and staged.is_file() else None
+        required_space = size * (3 if staged else 4) + 128 * 1024 * 1024
+        if shutil.disk_usage(self.state).free < required_space:
             raise ValueError("insufficient free space")
-        download = urllib.request.Request(
-            self.asset(revision, ARCHIVE_NAME), headers={"User-Agent": "Factory-Release-Worker"}
-        )
+        download = self.asset(revision, ARCHIVE_NAME)
         with tempfile.TemporaryDirectory(dir=self.state, prefix="download-") as directory:
-            archive = Path(directory) / ARCHIVE_NAME
-            with urllib.request.urlopen(download, timeout=30) as response, archive.open("wb") as file:
-                digest = hashlib.sha256()
-                count = 0
-                deadline = time.monotonic() + 900
-                for chunk in iter(lambda: response.read(1024 * 1024), b""):
-                    count += len(chunk)
-                    if count > size or time.monotonic() > deadline:
-                        raise ValueError("archive download exceeded its bounds")
-                    digest.update(chunk)
-                    file.write(chunk)
-            if count != size or digest.hexdigest() != job["archiveSha256"]:
+            archive = staged or Path(directory) / ARCHIVE_NAME
+            if not staged:
+                download_archive(download, archive, size)
+            if archive.stat().st_size != size or sha256_file(archive) != job["archiveSha256"]:
                 raise ValueError("archive checksum mismatch")
             run("docker", "load", "--input", str(archive), timeout=240)
         image = f"{IMAGE_REPOSITORY}:{revision}"
@@ -250,6 +293,8 @@ class ReleaseWorker:
                     '{{index .Config.Labels "org.opencontainers.image.revision"}}', image)
         if label != revision:
             raise ValueError("image revision mismatch")
+        if staged:
+            staged.unlink()
         return image
 
     def rollback(self, job):
